@@ -36,7 +36,7 @@ public sealed class ShaderProgram : IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         string source = File.ReadAllText(path);
-        source = ShaderSourcePreprocessor.ProcessIncludes(source, p => File.ReadAllText(p));
+        source = ShaderSourcePreprocessor.ProcessIncludesFromFile(source, path);
         int cs = Compile(ShaderType.ComputeShader, source);
         int program = Link(cs);
         return new ShaderProgram(program);
@@ -56,8 +56,8 @@ public sealed class ShaderProgram : IDisposable
         string vertSource = File.ReadAllText(vertPath);
         string fragSource = File.ReadAllText(fragPath);
         
-        vertSource = ShaderSourcePreprocessor.ProcessIncludes(vertSource, p => File.ReadAllText(p));
-        fragSource = ShaderSourcePreprocessor.ProcessIncludes(fragSource, p => File.ReadAllText(p));
+        vertSource = ShaderSourcePreprocessor.ProcessIncludesFromFile(vertSource, vertPath);
+        fragSource = ShaderSourcePreprocessor.ProcessIncludesFromFile(fragSource, fragPath);
         
         int vs = Compile(ShaderType.VertexShader, vertSource);
         int fs;
@@ -90,7 +90,10 @@ public sealed class ShaderProgram : IDisposable
         
         string vertSource = await File.ReadAllTextAsync(vertexPath, ct).ConfigureAwait(false);
         string fragSource = await File.ReadAllTextAsync(fragmentPath, ct).ConfigureAwait(false);
-        
+
+        vertSource = ShaderSourcePreprocessor.ProcessIncludesFromFile(vertSource, vertexPath);
+        fragSource = ShaderSourcePreprocessor.ProcessIncludesFromFile(fragSource, fragmentPath);
+
         int vs = Compile(ShaderType.VertexShader, vertSource);
         int fs;
         try
