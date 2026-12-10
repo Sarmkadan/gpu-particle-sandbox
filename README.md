@@ -474,7 +474,7 @@ A uniform the compiler optimised away has no location, and setting it does nothi
    - `particles.comp`: keep `local_size_x = 256`, which must match `ParticleSystem`'s `LocalSize`, and keep the `Particle` struct and its std430 padding (see `Particle.cs`).
    - `particles.vert`: keep `layout(std430, binding = 0) buffer Particles` so it reads the same SSBO. If you change the `out` varyings, update the `in` declarations in `particles.frag` to match.
    - `particles.frag`: `Render()` sets `uColorMode` with `SetInt`. If your fragment shader doesn't declare it, the call is ignored.
-3. In `SandboxWindow.InitializeAsync`, point the builder at the new folder:
+3. In `SandboxWindow.Initialize`, point the builder at the new folder:
 
    ```csharp
    _particles = new ParticleSystemBuilder()

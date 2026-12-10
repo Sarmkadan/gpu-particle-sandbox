@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
@@ -43,7 +41,6 @@ public sealed class SandboxWindow : GameWindow
     private float _wellStrength = DefaultWellStrength;
     private ColorMode _colorMode = DefaultColorMode;
     private FpsCounter _fpsCounter = new FpsCounter(FpsSmoothing);
-    private readonly CancellationTokenSource _cts = new();
 
     // Input handling maps
     private readonly Dictionary<Keys, Action> _keyPressActions = new();
@@ -115,14 +112,14 @@ public sealed class SandboxWindow : GameWindow
     /// </summary>
     /// <remarks>
     /// <para>Thread: Main render thread.</para>
-    /// <para>GL State Assumptions: Assumes a valid OpenGL 4.3 Core context is current. Synchronously initializes the particle system and OpenGL state via <see cref="InitializeAsync"/>.</para>
+    /// <para>GL State Assumptions: Assumes a valid OpenGL 4.3 Core context is current. Initializes the particle system and OpenGL state via <see cref="Initialize"/>.</para>
     /// </remarks>
     protected override void OnLoad()
     {
         base.OnLoad();
         try
         {
-            InitializeAsync(_cts.Token).GetAwaiter().GetResult();
+            Initialize();
         }
         catch (SandboxInitializationException ex)
         {
@@ -141,14 +138,13 @@ public sealed class SandboxWindow : GameWindow
     }
 
     /// <summary>
-    /// Asynchronously loads configuration/assets and initializes OpenGL resources.
+    /// Loads the default preset and initializes the particle system and OpenGL state.
     /// </summary>
-    /// <param name="cancellationToken">Token used to cancel initialization.</param>
     /// <remarks>
-    /// <para>Thread: Main render thread (invoked synchronously from <see cref="OnLoad"/>).</para>
+    /// <para>Thread: Main render thread (invoked from <see cref="OnLoad"/>).</para>
     /// <para>GL State Assumptions: Assumes the OpenGL context is current and valid. Configures clear color, enables point size program control, and sets up additive blending.</para>
     /// </remarks>
-    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    private void Initialize()
     {
         try
         {
@@ -165,21 +161,8 @@ public sealed class SandboxWindow : GameWindow
 
         try
         {
-            // Shader loading & resource initialization
+            // ParticleSystem compiles and owns its own compute/render programs.
             string shaderDir = Path.Combine(AppContext.BaseDirectory, "Shaders");
-            
-            // Use the new async loader for vertex/fragment shaders to avoid blocking the thread during I/O
-            ShaderProgram renderProgram = await ShaderProgram.LoadFromFilesAsync(
-                Path.Combine(shaderDir, "particles.vert"),
-                Path.Combine(shaderDir, "particles.frag"),
-                cancellationToken).ConfigureAwait(false);
-                
-            // Compute shader can remain synchronous or be adapted similarly
-            ShaderProgram computeProgram = ShaderProgram.FromCompute(Path.Combine(shaderDir, "particles.comp"));
-            
-            // Note: The builder currently handles shader loading internally. 
-            // In a full refactor, these loaded programs would be passed to the builder or particle system.
-            // For this update, we demonstrate the async loading pattern in SandboxWindow.
             _particles = new ParticleSystemBuilder()
                 .WithParticleCount(ParticleCount)
                 .WithShaderDirectory(shaderDir)
@@ -193,8 +176,8 @@ public sealed class SandboxWindow : GameWindow
             throw new SandboxInitializationException(InitializationStage.ResourceInitialization, "Failed to load shaders or initialize particle system", ex);
         }
 
-        // Load default preset on startup asynchronously
-        await LoadPresetAsync(PresetFileName, cancellationToken);
+        // Load default preset on startup
+        LoadPreset(PresetFileName);
     }
 
     private void DisposePartialResources()
@@ -321,7 +304,7 @@ public sealed class SandboxWindow : GameWindow
         Console.WriteLine($"Preset saved to {filePath}");
     }
 
-    private async Task LoadPresetAsync(string filePath, CancellationToken cancellationToken)
+    private void LoadPreset(string filePath)
     {
         string presetPath = Path.Combine(AppContext.BaseDirectory, filePath);
         if (!File.Exists(presetPath))
@@ -333,7 +316,7 @@ public sealed class SandboxWindow : GameWindow
         try
         {
             // Read once and parse that text, so the validated content is exactly what gets applied.
-            string json = await File.ReadAllTextAsync(presetPath, cancellationToken);
+            string json = File.ReadAllText(presetPath);
             if (!ParticlePreset.TryParse(json, out ParticlePreset preset, out string? error))
             {
                 Console.WriteLine($"Could not load preset {filePath}: {error}");
@@ -381,23 +364,16 @@ public sealed class SandboxWindow : GameWindow
         return true;
     }
 
-    private void LoadPreset(string filePath)
-    {
-        // Keep synchronous wrapper for runtime key-press actions to avoid blocking the render thread
-        LoadPresetAsync(filePath, CancellationToken.None).GetAwaiter().GetResult();
-    }
-
     /// <summary>
     /// Called when the window is about to be unloaded and the OpenGL context is being destroyed.
     /// </summary>
     /// <remarks>
     /// <para>Thread: Main render thread.</para>
-    /// <para>GL State Assumptions: Cancels any pending asynchronous operations and disposes of the particle system resources. Assumes the OpenGL context is still valid for cleanup, but no new GL calls should be made after <c>base.OnUnload()</c>.</para>
+    /// <para>GL State Assumptions: Disposes of the particle system resources if initialization succeeded. Assumes the OpenGL context is still valid for cleanup, but no new GL calls should be made after <c>base.OnUnload()</c>.</para>
     /// </remarks>
     protected override void OnUnload()
     {
-        _cts.Cancel();
-        _particles.Dispose();
+        _particles?.Dispose();
         base.OnUnload();
     }
 }
