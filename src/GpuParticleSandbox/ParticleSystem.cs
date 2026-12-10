@@ -74,6 +74,7 @@ public sealed class ParticleSystem : IDisposable
     private int _wellCapacity = 1; // in wells; the SSBO holds at least this many
     private Vector4[] _wellScratch = new Vector4[1];
     private readonly GravityWell[] _singleWell = new GravityWell[1];
+    private GravityWell[] _cpuWells = Array.Empty<GravityWell>(); // reused by UpdateCpu; grows, never shrinks
     private readonly EmitterShape _shape;
     private int _colorMode = 0;
     private bool _disposed;
@@ -277,79 +278,110 @@ public sealed class ParticleSystem : IDisposable
     }
 
     /// <summary>
-    /// Applies gravity wells on the CPU: reads the particle buffer back from the GPU,
-    /// integrates it, and writes it back to the SSBO.
+    /// Applies gravity wells on the CPU: maps the particle buffer, integrates every particle
+    /// in place with the same steps as the compute shader, and unmaps it.
     /// </summary>
-    /// <param name="deltaTime">Time step in seconds.</param>
-    /// <param name="wells">Gravity wells to apply. An empty list returns without changes.</param>
+    /// <param name="deltaTime">Time step in seconds; must be finite.</param>
+    /// <param name="wells">Gravity wells to apply. An empty list still runs drag, life and respawn.</param>
+    /// <exception cref="ObjectDisposedException">The particle system has been disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="deltaTime"/> is NaN or infinite.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="wells"/> is null.</exception>
     public void UpdateCpu(float deltaTime, IReadOnlyList<GravityWell> wells)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!float.IsFinite(deltaTime))
+            throw new ArgumentOutOfRangeException(nameof(deltaTime));
+
         ArgumentNullException.ThrowIfNull(wells);
 
-        if (wells.Count == 0)
-            return;
+        if (_cpuWells.Length < wells.Count)
+            _cpuWells = new GravityWell[wells.Count];
+        for (int w = 0; w < wells.Count; w++)
+            _cpuWells[w] = wells[w];
+        ReadOnlySpan<GravityWell> wellSpan = new ReadOnlySpan<GravityWell>(_cpuWells, 0, wells.Count);
 
-        // Create a copy of the particle data from GPU
-        Particle[] particles = new Particle[_count];
-        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _ssbo);
-        IntPtr ptr = GL.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.ReadWrite);
-        unsafe
-        {
-            Particle* particlePtr = (Particle*)ptr;
-            for (int i = 0; i < _count; i++)
-            {
-                particles[i] = particlePtr[i];
-            }
-        }
-        GL.UnmapBuffer(BufferTarget.ShaderStorageBuffer);
-
-        // Apply gravity well forces on CPU
-        for (int i = 0; i < _count; i++)
-        {
-            Vector2 pos = particles[i].Position;
-            Vector2 vel = particles[i].Velocity;
-
-            foreach (var well in wells)
-            {
-                Vector2 toWell = well.Position - pos;
-                float distSq = toWell.LengthSquared;
-
-                if (distSq > 0.0001f) // Avoid division by zero
-                {
-                    float dist = MathF.Sqrt(distSq);
-                    float radius = MathF.Max(well.Radius, 0.01f); // Clamp radius to avoid division issues
-
-                    // Apply inverse-square law attraction, clamped at min distance
-                    if (dist > radius)
-                    {
-                        float force = well.Strength / distSq;
-                        vel += toWell.Normalized() * force * deltaTime;
-                    }
-                    else if (dist > 0.0001f)
-                    {
-                        // Clamped attraction when within radius
-                        float t = dist / radius;
-                        float force = well.Strength / (radius * radius) * t; // Linear interpolation from radius to center
-                        vel += toWell.Normalized() * force * deltaTime;
-                    }
-                }
-
-                particles[i].Velocity = vel;
-                particles[i].Position += vel * deltaTime;
-            }
-        }
-
-        // Upload updated particles back to GPU
         GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _ssbo);
         unsafe
         {
-            Particle* particlePtr = (Particle*)GL.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.WriteOnly);
+            Particle* particlePtr = (Particle*)GL.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.ReadWrite);
             for (int i = 0; i < _count; i++)
             {
-                particlePtr[i] = particles[i];
+                StepParticle(ref particlePtr[i], (uint)i, deltaTime, wellSpan);
             }
             GL.UnmapBuffer(BufferTarget.ShaderStorageBuffer);
         }
+    }
+
+    // Matches the compute shader's per-step damping; applied once per step, not scaled by deltaTime.
+    private const float Drag = 0.995f;
+
+    /// <summary>
+    /// Advances one particle by one step: sums the attraction of every well, then integrates
+    /// velocity, drag, position and life once. A dead particle is respawned the same way
+    /// particles.comp does, using <paramref name="index"/> as the hash seed.
+    /// </summary>
+    /// <param name="p">Particle to advance; modified in place.</param>
+    /// <param name="index">Particle index in the SSBO; seeds the respawn hash.</param>
+    /// <param name="deltaTime">Time step in seconds.</param>
+    /// <param name="wells">Gravity wells; may be empty.</param>
+    internal static void StepParticle(ref Particle p, uint index, float deltaTime, ReadOnlySpan<GravityWell> wells)
+    {
+        Vector2 accel = Vector2.Zero;
+
+        foreach (var well in wells)
+        {
+            Vector2 toWell = well.Position - p.Position;
+            float distSq = toWell.LengthSquared;
+
+            if (distSq > 0.0001f) // Avoid division by zero
+            {
+                float dist = MathF.Sqrt(distSq);
+                float radius = MathF.Max(well.Radius, 0.01f); // Clamp radius to avoid division issues
+
+                // Apply inverse-square law attraction, clamped at min distance
+                if (dist > radius)
+                {
+                    float force = well.Strength / distSq;
+                    accel += toWell.Normalized() * force;
+                }
+                else if (dist > 0.0001f)
+                {
+                    // Clamped attraction when within radius
+                    float t = dist / radius;
+                    float force = well.Strength / (radius * radius) * t; // Linear interpolation from radius to center
+                    accel += toWell.Normalized() * force;
+                }
+            }
+        }
+
+        p.Velocity += accel * deltaTime;
+        p.Velocity *= Drag;
+        p.Position += p.Velocity * deltaTime;
+        p.Life -= deltaTime;
+
+        if (p.Life <= 0.0f)
+            Respawn(ref p, index);
+    }
+
+    // Same respawn as particles.comp: a random point on the annulus [0.8, 1.0], at rest, with a fresh lifetime.
+    private static void Respawn(ref Particle p, uint index)
+    {
+        float a = Hash(index * 3u + 1u) * 6.2831853f;
+        float r = 0.8f + Hash(index * 7u + 5u) * 0.2f;
+        p.Position = new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
+        p.Velocity = Vector2.Zero;
+        p.Life = 1.5f + Hash(index) * 2.5f;
+    }
+
+    // Port of the shader's hash: uint mixing, then a float in [0, 1).
+    private static float Hash(uint x)
+    {
+        x = (x ^ 61u) ^ (x >> 16);
+        x *= 9u;
+        x ^= x >> 4;
+        x *= 0x27d4eb2du;
+        x ^= x >> 15;
+        return (x & 0x00ffffffu) / 16777216.0f;
     }
 
     /// <summary>
