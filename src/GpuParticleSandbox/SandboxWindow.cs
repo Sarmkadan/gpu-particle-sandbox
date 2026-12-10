@@ -332,20 +332,26 @@ public sealed class SandboxWindow : GameWindow
 
         try
         {
-            // Validate here because ParticlePreset.Load falls back to its own defaults
-            // when deserialization fails, which would overwrite the current settings.
-            using (JsonDocument.Parse(await File.ReadAllTextAsync(presetPath, cancellationToken)))
+            // Read once and parse that text, so the validated content is exactly what gets applied.
+            string json = await File.ReadAllTextAsync(presetPath, cancellationToken);
+            if (!ParticlePreset.TryParse(json, out ParticlePreset preset, out string? error))
             {
+                Console.WriteLine($"Could not load preset {filePath}: {error}");
+                return;
             }
 
-            var preset = ParticlePreset.Load(presetPath);
+            if (!TryNormalizeSimulationSpeed(preset.SimulationSpeed, out float simulationSpeed))
+            {
+                Console.WriteLine($"Could not load preset {filePath}: simulation speed is not a finite number.");
+                return;
+            }
 
             // Unknown values from the file fall back to the default mode instead of reaching the shader.
             _colorMode = Enum.IsDefined(typeof(ColorMode), preset.ColorMode)
                 ? (ColorMode)preset.ColorMode
                 : ColorMode.Velocity;
             _particles.SetColorMode(_colorMode);
-            _simulationSpeed = preset.SimulationSpeed;
+            _simulationSpeed = simulationSpeed;
             _wellStrength = Math.Clamp(preset.WellStrength, WellStrengthMin, WellStrengthMax);
             _isPaused = preset.IsPaused;
 
@@ -355,6 +361,24 @@ public sealed class SandboxWindow : GameWindow
         {
             Console.WriteLine($"Could not load preset {filePath}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Clamps a simulation speed read from a preset file to [<see cref="SimSpeedMin"/>, <see cref="SimSpeedMax"/>].
+    /// </summary>
+    /// <param name="value">The speed multiplier from the file.</param>
+    /// <param name="speed">The clamped speed when the return value is true; otherwise 0.</param>
+    /// <returns>false if <paramref name="value"/> is NaN or infinite, so the caller can reject the preset.</returns>
+    internal static bool TryNormalizeSimulationSpeed(float value, out float speed)
+    {
+        if (!float.IsFinite(value))
+        {
+            speed = 0.0f;
+            return false;
+        }
+
+        speed = Math.Clamp(value, SimSpeedMin, SimSpeedMax);
+        return true;
     }
 
     private void LoadPreset(string filePath)
