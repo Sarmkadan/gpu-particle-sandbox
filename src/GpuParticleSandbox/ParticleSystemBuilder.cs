@@ -85,7 +85,7 @@ public sealed class ParticleSystemBuilder
             throw new InvalidOperationException("Spawn rate cannot be negative.");
 
         var system = new ParticleSystem(_particleCount, _shaderDir, _shape);
-        system.SetColorMode((int)_colorMode);
+        system.SetColorMode(_colorMode);
         
         return system;
     }

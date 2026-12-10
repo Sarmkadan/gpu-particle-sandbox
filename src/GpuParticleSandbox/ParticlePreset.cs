@@ -15,7 +15,7 @@ public readonly record struct ParticlePreset
     public int ParticleCount { get; init; }
 
     /// <summary>
-    /// Color mode for rendering (0 = default, 1 = gradient, 2 = random)
+    /// <see cref="ColorMode"/> enum value: 0 = Velocity, 1 = Age, 2 = Uniform. This is not the shader index.
     /// </summary>
     public int ColorMode { get; init; }
 

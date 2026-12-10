@@ -54,6 +54,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="GpuParticleSandbox.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="Shaders\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

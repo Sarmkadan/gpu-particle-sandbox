@@ -31,6 +31,7 @@ public sealed class SandboxWindow : GameWindow
     private const double FpsSmoothing = 0.1;
     private const int WindowSize = 1024;
     private const string PresetFileName = "presets.json";
+    internal const ColorMode DefaultColorMode = ColorMode.Velocity;
     private static readonly Color4 ClearColor = new(0.02f, 0.02f, 0.04f, 1.0f);
     private static readonly Version OpenGlVersion = new(4, 3);
 
@@ -40,7 +41,7 @@ public sealed class SandboxWindow : GameWindow
     private bool _singleStepQueued = false;
     private float _simulationSpeed = 1.0f;
     private float _wellStrength = DefaultWellStrength;
-    private ColorMode _colorMode = ColorMode.Velocity;
+    private ColorMode _colorMode = DefaultColorMode;
     private FpsCounter _fpsCounter = new FpsCounter(FpsSmoothing);
     private readonly CancellationTokenSource _cts = new();
 
@@ -94,7 +95,7 @@ public sealed class SandboxWindow : GameWindow
         _keyPressActions[Keys.C] = () =>
         {
             _colorMode = _colorMode.Next();
-            _particles.SetColorMode((int)_colorMode);
+            _particles.SetColorMode(_colorMode);
             Console.WriteLine($"Color mode: {_colorMode.DisplayName()}");
         };
 
@@ -304,7 +305,7 @@ public sealed class SandboxWindow : GameWindow
 
     private void SavePreset(string filePath)
     {
-        _particles.SetColorMode((int)_colorMode);
+        _particles.SetColorMode(_colorMode);
         var preset = ParticlePreset.FromSystem(
             ParticleCount,
             (int)_colorMode,
@@ -343,7 +344,7 @@ public sealed class SandboxWindow : GameWindow
             _colorMode = Enum.IsDefined(typeof(ColorMode), preset.ColorMode)
                 ? (ColorMode)preset.ColorMode
                 : ColorMode.Velocity;
-            _particles.SetColorMode((int)_colorMode);
+            _particles.SetColorMode(_colorMode);
             _simulationSpeed = preset.SimulationSpeed;
             _wellStrength = Math.Clamp(preset.WellStrength, WellStrengthMin, WellStrengthMax);
             _isPaused = preset.IsPaused;

@@ -37,6 +37,20 @@ public static class ColorModeExtensions
         _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unsupported color mode.")
     };
 
+    /// <summary>
+    /// Returns the <c>uColorMode</c> value that <c>particles.frag</c> uses for this mode.
+    /// </summary>
+    /// <param name="mode">The color mode.</param>
+    /// <returns>0 for <see cref="ColorMode.Age"/>, 1 for <see cref="ColorMode.Velocity"/>, 2 for <see cref="ColorMode.Uniform"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined <see cref="ColorMode"/> value.</exception>
+    internal static int ShaderIndex(this ColorMode mode) => mode switch
+    {
+        ColorMode.Age => 0,
+        ColorMode.Velocity => 1,
+        ColorMode.Uniform => 2,
+        _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unsupported color mode.")
+    };
+
     private static ColorMode Step(ColorMode mode, int delta)
     {
         if (!Enum.IsDefined(mode))

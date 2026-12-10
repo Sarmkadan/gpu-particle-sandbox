@@ -149,7 +149,15 @@ public sealed class ParticleSystem : IDisposable
     /// <summary>
     /// Sets the color mode for particle rendering.
     /// </summary>
-    /// <param name="colorMode">The mode to use for color calculation</param>
+    /// <param name="colorMode">The mode to render with. Takes effect on the next <see cref="Render"/> call.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="colorMode"/> is not a defined <see cref="ColorMode"/> value.</exception>
+    public void SetColorMode(ColorMode colorMode) => SetColorMode(colorMode.ShaderIndex());
+
+    /// <summary>
+    /// Sets the raw shader index for particle rendering. Prefer <see cref="SetColorMode(ColorMode)"/>.
+    /// </summary>
+    /// <param name="colorMode">The <c>uColorMode</c> value: 0 = Age, 1 = Velocity, 2 = Uniform. Must be in the range [0, 2].</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="colorMode"/> is outside [0, 2].</exception>
     public void SetColorMode(int colorMode)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(colorMode, 0);

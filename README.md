@@ -57,7 +57,7 @@ Controls for the `SandboxWindow` demo (see `InitializeInputMaps` and `OnMouseWhe
 | Mouse wheel | Raises or lowers well strength by 0.01 per notch (range 0.01–1.00). |
 | `Space` | Pause / resume the simulation. |
 | `.` (period) | While paused, advance one frame of simulation. |
-| `C` | Cycle color mode: 0 = age, 1 = velocity heat, 2 = single hue. |
+| `C` | Cycle color mode: Velocity (heat), then Age, then Uniform (single hue). |
 | `=` / Numpad `+` | Speed up (hold; applied every frame, range 0.1×–5.0×). |
 | `-` / Numpad `-` | Slow down (hold; same range). |
 | `F5` | Save speed, well strength, color mode and pause state to `presets.json` next to the executable. |
@@ -84,10 +84,10 @@ Controls for the `SandboxWindow` demo (see `InitializeInputMaps` and `OnMouseWhe
 string shaderDir = Path.Combine(AppContext.BaseDirectory, "Shaders");
 
 var particles = new ParticleSystem(100_000, shaderDir);
-particles.SetColorMode(0); // 0 = age, 1 = velocity heat, 2 = single hue
+particles.SetColorMode(ColorMode.Velocity); // Velocity (heat), Age, or Uniform (single hue)
 ```
 
-`count` must be greater than zero, and `SetColorMode` accepts 0–2. Otherwise it throws `ArgumentOutOfRangeException`.
+`count` must be greater than zero. `SetColorMode(ColorMode)` throws `ArgumentOutOfRangeException` for an undefined value. The `SetColorMode(int)` overload takes the raw shader index instead: 0 = Age, 1 = Velocity, 2 = Uniform. It accepts 0–2 and throws `ArgumentOutOfRangeException` otherwise.
 
 **Emission.** The shape sets where particles start:
 
@@ -186,7 +186,7 @@ sealed class EmitterWindow : GameWindow
 
         string shaderDir = Path.Combine(AppContext.BaseDirectory, "Shaders");
         _particles = new ParticleSystem(50_000, shaderDir, ParticleSystem.EmitterShape.Ring);
-        _particles.SetColorMode(1);
+        _particles.SetColorMode(ColorMode.Velocity);
     }
 
     protected override void OnRenderFrame(FrameEventArgs args)
