@@ -24,14 +24,16 @@ layout(std430, binding = 0) buffer Particles
     Particle particles[];
 };
 
-layout(std140, binding = 0) uniform Wells
+// Unsized arrays are only legal in buffer blocks, so the wells live in an SSBO
+// and the counts stay plain uniforms that SetUInt can resolve.
+layout(std430, binding = 1) buffer Wells
 {
-    uint uCount;
-    uint uWellCount;
     GravityWell wells[];
 };
 
 uniform float uDeltaTime;
+uniform uint uCount;
+uniform uint uWellCount;
 
 // cheap hash so respawned particles don't all sit on top of each other
 float hash(uint x)
@@ -63,10 +65,13 @@ for (uint w = 0u; w < uWellCount; w++)
     // Apply inverse-square law with radius-based falloff
     // If radius > 0, attraction starts at radius distance
     // Otherwise, use standard inverse-square law with minimum distance
-    float effectiveDist = max(dist, wells[w].radius);
+    // Clamp to 0.01 as UpdateCpu does, so a particle on the centre stays finite
+    float effectiveDist = max(max(dist, wells[w].radius), 0.01);
     float invDist2 = 1.0 / (effectiveDist * effectiveDist);
 
-    accel += normalize(toWell) * (wells[w].strength * invDist2);
+    // normalize(vec2(0)) is NaN, so a particle exactly on the centre gets no direction
+    vec2 dir = dist > 0.0 ? toWell / dist : vec2(0.0);
+    accel += dir * (wells[w].strength * invDist2);
 }
 
     p.velocity += accel * uDeltaTime;

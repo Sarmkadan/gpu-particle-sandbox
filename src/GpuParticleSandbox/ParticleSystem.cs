@@ -70,6 +70,10 @@ public sealed class ParticleSystem : IDisposable
     private int _count;
     private readonly int _ssbo;
     private readonly int _vao;
+    private readonly int _wellBuffer;
+    private int _wellCapacity = 1; // in wells; the SSBO holds at least this many
+    private Vector4[] _wellScratch = new Vector4[1];
+    private readonly GravityWell[] _singleWell = new GravityWell[1];
     private readonly EmitterShape _shape;
     private int _colorMode = 0;
     private bool _disposed;
@@ -127,6 +131,12 @@ public sealed class ParticleSystem : IDisposable
         // the vertex shader pulls straight from the SSBO by gl_VertexID, so the
         // VAO carries no attributes - it just needs to exist to issue the draw
         _vao = GL.GenVertexArray();
+
+        // gravity wells live in their own SSBO at binding 1, allocated once and grown in UploadWells
+        _wellBuffer = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _wellBuffer);
+        GL.BufferData(BufferTarget.ShaderStorageBuffer, _wellCapacity * Vector4.SizeInBytes, IntPtr.Zero, BufferUsageHint.DynamicDraw);
+        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 1, _wellBuffer);
 
         _logInitialized(_logger, count, null);
     }
@@ -254,7 +264,8 @@ public sealed class ParticleSystem : IDisposable
         if (!float.IsFinite(deltaTime))
             throw new ArgumentOutOfRangeException(nameof(deltaTime));
 
-        Update(deltaTime, new[] { new GravityWell(gravityWell, wellStrength, wellRadius) });
+        _singleWell[0] = new GravityWell(gravityWell, wellStrength, wellRadius);
+        Update(deltaTime, _singleWell);
     }
 
     /// <summary>
@@ -351,26 +362,37 @@ public sealed class ParticleSystem : IDisposable
         _compute.SetUInt("uCount", (uint)_count);
         _compute.SetUInt("uWellCount", (uint)wells.Count);
 
-        // Upload well data to a UBO
-        int ubo = GL.GenBuffer();
-        GL.BindBuffer(BufferTarget.UniformBuffer, ubo);
-        var wellData = new Vector4[wells.Count];
-        for (int i = 0; i < wells.Count; i++)
-        {
-            wellData[i] = new Vector4(wells[i].Position.X, wells[i].Position.Y, wells[i].Strength, wells[i].Radius);
-        }
-        GL.BufferData(BufferTarget.UniformBuffer, wells.Count * Vector4.SizeInBytes, wellData, BufferUsageHint.DynamicDraw);
-        GL.BindBufferBase(BufferRangeTarget.UniformBuffer, 0, ubo);
+        // With no wells the shader's loop never reads the SSBO, so there is nothing to upload
+        if (wells.Count > 0)
+            UploadWells(wells);
 
         int groups = (_count + LocalSize - 1) / LocalSize;
         GL.DispatchCompute(groups, 1, 1);
 
-        // Clean up
-        GL.DeleteBuffer(ubo);
-
         // make the compute writes visible to the subsequent vertex fetch
         GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit
             | MemoryBarrierFlags.VertexAttribArrayBarrierBit);
+    }
+
+    // Copies wells into the persistent SSBO as (x, y, strength, radius), the std430 layout of GravityWell.
+    // Reallocates the buffer and scratch array only when the list outgrows the current capacity.
+    private void UploadWells(IReadOnlyList<GravityWell> wells)
+    {
+        if (wells.Count > _wellCapacity)
+        {
+            _wellCapacity = Math.Max(wells.Count, _wellCapacity * 2);
+            _wellScratch = new Vector4[_wellCapacity];
+            GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _wellBuffer);
+            GL.BufferData(BufferTarget.ShaderStorageBuffer, _wellCapacity * Vector4.SizeInBytes, IntPtr.Zero, BufferUsageHint.DynamicDraw);
+        }
+
+        for (int i = 0; i < wells.Count; i++)
+        {
+            _wellScratch[i] = new Vector4(wells[i].Position.X, wells[i].Position.Y, wells[i].Strength, wells[i].Radius);
+        }
+
+        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _wellBuffer);
+        GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, wells.Count * Vector4.SizeInBytes, _wellScratch);
     }
 
     /// <summary>
@@ -396,6 +418,7 @@ public sealed class ParticleSystem : IDisposable
             return;
 
         GL.DeleteBuffer(_ssbo);
+        GL.DeleteBuffer(_wellBuffer);
         GL.DeleteVertexArray(_vao);
         _compute.Dispose();
         _render.Dispose();
