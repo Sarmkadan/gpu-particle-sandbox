@@ -61,6 +61,7 @@ Controls for the `SandboxWindow` demo (see `InitializeInputMaps` and `OnMouseWhe
 | `=` / Numpad `+` | Speed up (hold; applied every frame, range 0.1×–5.0×). |
 | `-` / Numpad `-` | Slow down (hold; same range). |
 | `F5` | Save speed, well strength, color mode and pause state to `presets.json` next to the executable. |
+| `F6` | Recompile the shaders from the output `Shaders` directory. On a compile or link error the error is printed and the previous shaders keep running. |
 | `F9` | Load `presets.json`. Restores the same four settings; particle count isn't restored. |
 | `Esc` | Quit. |
 

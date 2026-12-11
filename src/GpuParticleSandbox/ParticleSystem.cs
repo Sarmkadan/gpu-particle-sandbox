@@ -79,8 +79,9 @@ public sealed class ParticleSystem : IDisposable
     private int _colorMode = 0;
     private bool _disposed;
 
-    private readonly ShaderProgram _compute;
-    private readonly ShaderProgram _render;
+    private readonly string _shaderDir;
+    private ShaderProgram _compute;
+    private ShaderProgram _render;
     private readonly ILogger<ParticleSystem> _logger;
 
     // LoggerMessage definitions for structured logging without allocations
@@ -111,6 +112,7 @@ public sealed class ParticleSystem : IDisposable
 
         _count = count;
         _shape = shape;
+        _shaderDir = shaderDir;
         _logger = logger ?? NullLogger<ParticleSystem>.Instance;
 
         _compute = ShaderProgram.FromCompute(Path.Combine(shaderDir, "particles.comp"));
@@ -433,6 +435,51 @@ public sealed class ParticleSystem : IDisposable
 
         GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _wellBuffer);
         GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, wells.Count * Vector4.SizeInBytes, _wellScratch);
+    }
+
+    /// <summary>
+    /// Recompiles the compute and render shaders from the shader directory and swaps them in.
+    /// </summary>
+    /// <param name="error">
+    /// When the method returns false, the compile or link log (or file read error) that caused the failure;
+    /// otherwise null.
+    /// </param>
+    /// <returns>
+    /// true if both programs built and the new ones are now in use; false if either failed,
+    /// in which case the previous programs stay active and nothing is disposed.
+    /// </returns>
+    /// <remarks>
+    /// Requires the OpenGL context to be current. Shader compile and link failures are reported
+    /// through <paramref name="error"/>, not thrown.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The particle system has been disposed.</exception>
+    public bool TryReloadShaders(out string? error)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        ShaderProgram? compute = null;
+        ShaderProgram? render = null;
+        try
+        {
+            compute = ShaderProgram.FromCompute(Path.Combine(_shaderDir, "particles.comp"));
+            render = ShaderProgram.FromVertexFragment(
+                Path.Combine(_shaderDir, "particles.vert"),
+                Path.Combine(_shaderDir, "particles.frag"));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            compute?.Dispose();
+            render?.Dispose();
+            error = ex.Message;
+            return false;
+        }
+
+        _compute.Dispose();
+        _render.Dispose();
+        _compute = compute;
+        _render = render;
+        error = null;
+        return true;
     }
 
     /// <summary>

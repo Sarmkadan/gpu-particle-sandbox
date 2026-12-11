@@ -29,6 +29,8 @@ public sealed class SandboxWindow : GameWindow
     private const double FpsSmoothing = 0.1;
     private const int WindowSize = 1024;
     private const string PresetFileName = "presets.json";
+    // When true, editing any file in the Shaders directory reloads the shaders on the next frame.
+    private const bool WatchShadersForChanges = true;
     internal const ColorMode DefaultColorMode = ColorMode.Velocity;
     private static readonly Color4 ClearColor = new(0.02f, 0.02f, 0.04f, 1.0f);
     private static readonly Version OpenGlVersion = new(4, 3);
@@ -41,6 +43,8 @@ public sealed class SandboxWindow : GameWindow
     private float _wellStrength = DefaultWellStrength;
     private ColorMode _colorMode = DefaultColorMode;
     private FpsCounter _fpsCounter = new FpsCounter(FpsSmoothing);
+    private FileSystemWatcher? _shaderWatcher;
+    private int _shaderChangePending; // set by the watcher thread, consumed on the GL thread in OnUpdateFrame
 
     // Input handling maps
     private readonly Dictionary<Keys, Action> _keyPressActions = new();
@@ -75,6 +79,7 @@ public sealed class SandboxWindow : GameWindow
     ///   <item><term>Period (.)</term><th>Queues a single simulation step while paused.</th></item>
     ///   <item><term>C</term><th>Cycles through color visualization modes.</th></item>
     ///   <item><term>F5</term><th>Saves the current simulation state to a preset file.</th></item>
+    ///   <item><term>F6</term><th>Recompiles the shaders from the output Shaders directory; on failure the previous shaders stay active.</th></item>
     ///   <item><term>F9</term><th>Loads the most recently saved preset file.</th></item>
     ///   <item><term>= / Numpad +</term><th>Increases simulation speed.</th></item>
     ///   <item><term>- / Numpad -</term><th>Decreases simulation speed.</th></item>
@@ -97,6 +102,8 @@ public sealed class SandboxWindow : GameWindow
         };
 
         _keyPressActions[Keys.F5] = () => SavePreset(PresetFileName);
+
+        _keyPressActions[Keys.F6] = () => ReloadShaders();
 
         _keyPressActions[Keys.F9] = () => LoadPreset(PresetFileName);
 
@@ -178,12 +185,37 @@ public sealed class SandboxWindow : GameWindow
 
         // Load default preset on startup
         LoadPreset(PresetFileName);
+
+        if (WatchShadersForChanges)
+            StartShaderWatcher();
     }
 
     private void DisposePartialResources()
     {
         _particles?.Dispose();
         _particles = null!;
+    }
+
+    private void StartShaderWatcher()
+    {
+        // The watcher thread only sets a flag; OnUpdateFrame does the GL work.
+        _shaderWatcher = new FileSystemWatcher(Path.Combine(AppContext.BaseDirectory, "Shaders"))
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
+            EnableRaisingEvents = true,
+        };
+        FileSystemEventHandler markChanged = (_, _) => Interlocked.Exchange(ref _shaderChangePending, 1);
+        _shaderWatcher.Changed += markChanged;
+        _shaderWatcher.Created += markChanged;
+        _shaderWatcher.Renamed += (_, _) => Interlocked.Exchange(ref _shaderChangePending, 1);
+    }
+
+    private void ReloadShaders()
+    {
+        if (_particles.TryReloadShaders(out string? error))
+            Console.WriteLine("Shaders reloaded.");
+        else
+            Console.Error.WriteLine($"Shader reload failed; keeping the previous shaders:\n{error}");
     }
 
     /// <summary>
@@ -207,6 +239,10 @@ public sealed class SandboxWindow : GameWindow
             if (kb.IsKeyPressed(kvp.Key))
                 kvp.Value();
         }
+
+        // Shader edits seen by the watcher; the reload runs here so the GL calls stay on this thread
+        if (Interlocked.Exchange(ref _shaderChangePending, 0) == 1)
+            ReloadShaders();
 
         // Process key‑down actions (fires while held)
         foreach (var kvp in _keyDownActions)
@@ -373,6 +409,7 @@ public sealed class SandboxWindow : GameWindow
     /// </remarks>
     protected override void OnUnload()
     {
+        _shaderWatcher?.Dispose();
         _particles?.Dispose();
         base.OnUnload();
     }
