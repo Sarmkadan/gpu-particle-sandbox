@@ -1,4 +1,5 @@
 using GpuParticleSandbox.Exceptions;
+using Xunit;
 
 namespace GpuParticleSandbox.Tests;
 
