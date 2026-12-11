@@ -54,6 +54,10 @@ Controls for the `SandboxWindow` demo (see `InitializeInputMaps` and `OnMouseWhe
 | Input | Action |
 | --- | --- |
 | Mouse move | Moves the gravity well; it follows the cursor. |
+| Left click | Places a persistent attractor at the cursor, using the current well strength. |
+| Right click | Places a persistent repeller at the cursor (same strength, negated). |
+| `Backspace` | Removes the most recently placed well. |
+| `Delete` | Removes all placed wells. |
 | Mouse wheel | Raises or lowers well strength by 0.01 per notch (range 0.01–1.00). |
 | `Space` | Pause / resume the simulation. |
 | `.` (period) | While paused, advance one frame of simulation. |

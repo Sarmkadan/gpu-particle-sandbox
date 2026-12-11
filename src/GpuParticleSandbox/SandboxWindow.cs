@@ -28,6 +28,10 @@ public sealed class SandboxWindow : GameWindow
     private const float SimSpeedMax = 5.0f;
     private const double FpsSmoothing = 0.1;
     private const int WindowSize = 1024;
+    // Maximum number of wells placed with the mouse; the mouse-following well is not counted.
+    private const int MaxPlacedWells = 16;
+    // Radius of placed wells in clip space. Keeps particles that reach a centre finite.
+    private const float PlacedWellRadius = 0.03f;
     private const string PresetFileName = "presets.json";
     // When true, editing any file in the Shaders directory reloads the shaders on the next frame.
     private const bool WatchShadersForChanges = true;
@@ -37,6 +41,10 @@ public sealed class SandboxWindow : GameWindow
 
     private ParticleSystem _particles = null!;
     private Vector2 _well = Vector2.Zero;
+    // Wells placed by left/right click. Attractors have positive strength, repellers negative.
+    private readonly List<ParticleSystem.GravityWell> _placedWells = new(MaxPlacedWells);
+    // Per-frame list passed to Update: placed wells plus the mouse-following well. Refilled each frame, never reallocated.
+    private readonly List<ParticleSystem.GravityWell> _frameWells = new(MaxPlacedWells + 1);
     private bool _isPaused = false;
     private bool _singleStepQueued = false;
     private float _simulationSpeed = 1.0f;
@@ -81,6 +89,8 @@ public sealed class SandboxWindow : GameWindow
     ///   <item><term>F5</term><th>Saves the current simulation state to a preset file.</th></item>
     ///   <item><term>F6</term><th>Recompiles the shaders from the output Shaders directory; on failure the previous shaders stay active.</th></item>
     ///   <item><term>F9</term><th>Loads the most recently saved preset file.</th></item>
+    ///   <item><term>Backspace</term><th>Removes the most recently placed well.</th></item>
+    ///   <item><term>Delete</term><th>Removes all placed wells.</th></item>
     ///   <item><term>= / Numpad +</term><th>Increases simulation speed.</th></item>
     ///   <item><term>- / Numpad -</term><th>Decreases simulation speed.</th></item>
     /// </list>
@@ -93,6 +103,14 @@ public sealed class SandboxWindow : GameWindow
         _keyPressActions[Keys.Space] = () => _isPaused = !_isPaused;
 
         _keyPressActions[Keys.Period] = () => _singleStepQueued = true;
+
+        _keyPressActions[Keys.Backspace] = () =>
+        {
+            if (_placedWells.Count > 0)
+                _placedWells.RemoveAt(_placedWells.Count - 1);
+        };
+
+        _keyPressActions[Keys.Delete] = () => _placedWells.Clear();
 
         _keyPressActions[Keys.C] = () =>
         {
@@ -251,10 +269,15 @@ public sealed class SandboxWindow : GameWindow
                 kvp.Value();
         }
 
-        // map pixel-space mouse to clip space [-1, 1]
+        _well = CursorToClip();
+    }
+
+    // Maps the pixel-space cursor to clip space [-1, 1].
+    private Vector2 CursorToClip()
+    {
         float x = (MouseState.X / ClientSize.X) * 2f - 1f;
         float y = 1f - (MouseState.Y / ClientSize.Y) * 2f;
-        _well = new Vector2(x, y);
+        return new Vector2(x, y);
     }
 
     /// <summary>
@@ -273,12 +296,18 @@ public sealed class SandboxWindow : GameWindow
         if (!_isPaused || _singleStepQueued)
         {
             float dt = (float)args.Time * _simulationSpeed;
-            _particles.Update(dt, _well, wellStrength: _wellStrength);
+
+            _frameWells.Clear();
+            for (int i = 0; i < _placedWells.Count; i++)
+                _frameWells.Add(_placedWells[i]);
+            _frameWells.Add(new ParticleSystem.GravityWell(_well, _wellStrength));
+
+            _particles.Update(dt, _frameWells);
             if (_singleStepQueued)
                 _singleStepQueued = false;
         }
 
-        Title = $"GPU Particle Sandbox - {_fpsCounter.GetDisplayString()} - Well: {_wellStrength:F2}";
+        Title = $"GPU Particle Sandbox - {_fpsCounter.GetDisplayString()} - Wells: {_placedWells.Count}/{MaxPlacedWells} - Well: {_wellStrength:F2}";
         GL.Clear(ClearBufferMask.ColorBufferBit);
         _particles.Render();
 
@@ -303,6 +332,31 @@ public sealed class SandboxWindow : GameWindow
 
         // Update the OpenGL viewport to match the new window size
         GL.Viewport(0, 0, e.Width, e.Height);
+    }
+
+    /// <summary>
+    /// Called when a mouse button is pressed. Places a well at the cursor.
+    /// </summary>
+    /// <param name="e">Event data containing the pressed button.</param>
+    /// <remarks>
+    /// <para>Thread: Main render thread.</para>
+    /// <para>GL State Assumptions: Does not make direct OpenGL calls. Left click adds an attractor with the current well strength; right click adds a repeller with the negated strength. Clicks are ignored once <see cref="MaxPlacedWells"/> wells exist.</para>
+    /// </remarks>
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseDown(e);
+
+        if (e.Button != MouseButton.Left && e.Button != MouseButton.Right)
+            return;
+
+        if (_placedWells.Count >= MaxPlacedWells)
+        {
+            Console.WriteLine($"Well limit reached ({MaxPlacedWells}); remove one with Backspace first.");
+            return;
+        }
+
+        float strength = e.Button == MouseButton.Left ? _wellStrength : -_wellStrength;
+        _placedWells.Add(new ParticleSystem.GravityWell(CursorToClip(), strength, PlacedWellRadius));
     }
 
     /// <summary>
