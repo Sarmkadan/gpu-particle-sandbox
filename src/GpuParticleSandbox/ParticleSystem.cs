@@ -77,6 +77,7 @@ public sealed class ParticleSystem : IDisposable
     private GravityWell[] _cpuWells = Array.Empty<GravityWell>(); // reused by UpdateCpu; grows, never shrinks
     private readonly EmitterShape _shape;
     private int _colorMode = 0;
+    private Vector2 _viewScale = Vector2.One;
     private bool _disposed;
 
     private readonly string _shaderDir;
@@ -167,6 +168,27 @@ public sealed class ParticleSystem : IDisposable
         ArgumentOutOfRangeException.ThrowIfGreaterThan(colorMode, 2);
 
         _colorMode = colorMode;
+    }
+
+    /// <summary>
+    /// Sets the window dimensions used to correct the aspect ratio of rendered particles.
+    /// </summary>
+    /// <param name="width">Viewport width in pixels. Must be greater than zero.</param>
+    /// <param name="height">Viewport height in pixels. Must be greater than zero.</param>
+    /// <remarks>
+    /// Simulation space is square ([-1, 1] on both axes); the render pass scales x or y by the aspect ratio so circles stay circular.
+    /// Takes effect on the next <see cref="Render"/> call. Does not touch OpenGL state.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="width"/> or <paramref name="height"/> is zero or negative.</exception>
+    public void SetViewport(int width, int height)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+
+        float aspect = (float)width / height;
+        _viewScale = width > height
+            ? new Vector2(1f / aspect, 1f)
+            : new Vector2(1f, aspect);
     }
 
     /// <summary>
@@ -491,6 +513,7 @@ public sealed class ParticleSystem : IDisposable
 
         _render.Use();
         _render.SetInt("uColorMode", _colorMode);
+        _render.SetVector2("uViewScale", _viewScale);
         GL.BindVertexArray(_vao);
         GL.DrawArrays(PrimitiveType.Points, 0, _count);
         GL.BindVertexArray(0);

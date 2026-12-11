@@ -194,6 +194,7 @@ public sealed class SandboxWindow : GameWindow
                 .WithEmitterShape(ParticleSystem.EmitterShape.Point)
                 .WithColorMode(ColorMode.Velocity)
                 .Build();
+            _particles.SetViewport(ClientSize.X, ClientSize.Y);
         }
         catch (Exception ex)
         {
@@ -272,12 +273,17 @@ public sealed class SandboxWindow : GameWindow
         _well = CursorToClip();
     }
 
-    // Maps the pixel-space cursor to clip space [-1, 1].
+    // Maps the pixel-space cursor to simulation space. The render pass multiplies simulation
+    // space by the view scale set in ParticleSystem.SetViewport, so apply its inverse here.
     private Vector2 CursorToClip()
     {
         float x = (MouseState.X / ClientSize.X) * 2f - 1f;
         float y = 1f - (MouseState.Y / ClientSize.Y) * 2f;
-        return new Vector2(x, y);
+        float aspect = ClientSize.X / (float)ClientSize.Y;
+        Vector2 inverseViewScale = ClientSize.X > ClientSize.Y
+            ? new Vector2(aspect, 1f)
+            : new Vector2(1f, 1f / aspect);
+        return new Vector2(x, y) * inverseViewScale;
     }
 
     /// <summary>
@@ -332,6 +338,7 @@ public sealed class SandboxWindow : GameWindow
 
         // Update the OpenGL viewport to match the new window size
         GL.Viewport(0, 0, e.Width, e.Height);
+        _particles?.SetViewport(e.Width, e.Height);
     }
 
     /// <summary>
