@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace GpuParticleSandbox;
 
@@ -23,18 +24,22 @@ public static class ShaderSourceValidator
 			return errors.AsReadOnly();
 		}
 
-		// Check for a #version directive
-		var lines = glslSource.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+		// Comments are not code: blank them out so their contents cannot satisfy or break the checks below.
+		string code = StripComments(glslSource);
+
+		// Check for a #version directive. GLSL requires it to be the first non-blank line of the code.
+		var lines = code.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
 		bool hasVersion = false;
 		foreach (var line in lines)
 		{
-			var trimmed = line.TrimStart();
-			// Use ordinal comparison to avoid culture‑sensitive behavior
-			if (trimmed.StartsWith("#version", StringComparison.Ordinal))
+			var trimmed = line.Trim();
+			if (trimmed.Length == 0)
 			{
-				hasVersion = true;
-				break;
+				continue;
 			}
+			// Use ordinal comparison to avoid culture‑sensitive behavior
+			hasVersion = trimmed.StartsWith("#version", StringComparison.Ordinal);
+			break;
 		}
 		if (!hasVersion)
 		{
@@ -42,14 +47,14 @@ public static class ShaderSourceValidator
 		}
 
 		// Check for a main() function using ordinal comparison
-		if (!glslSource.Contains("main(", StringComparison.Ordinal))
+		if (!code.Contains("main(", StringComparison.Ordinal))
 		{
 			errors.Add("Missing main() function.");
 		}
 
 		// Check for balanced braces
 		int balance = 0;
-		foreach (char c in glslSource)
+		foreach (char c in code)
 		{
 			if (c == '{')
 			{
@@ -71,5 +76,37 @@ public static class ShaderSourceValidator
 		}
 
 		return errors.AsReadOnly();
+	}
+
+	// Replaces // and /* */ comments with whitespace. Line breaks are kept so line structure is unchanged.
+	private static string StripComments(string source)
+	{
+		var result = new StringBuilder(source.Length);
+		int i = 0;
+		while (i < source.Length)
+		{
+			if (source[i] == '/' && i + 1 < source.Length && source[i + 1] == '/')
+			{
+				// Line comment: skip up to, but not including, the line break.
+				int end = source.IndexOfAny(new[] { '\r', '\n' }, i);
+				i = end < 0 ? source.Length : end;
+			}
+			else if (source[i] == '/' && i + 1 < source.Length && source[i + 1] == '*')
+			{
+				// Block comment: skip through the closing */ (or to the end if unterminated).
+				int close = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+				int stop = close < 0 ? source.Length : close + 2;
+				for (; i < stop; i++)
+				{
+					result.Append((source[i] == '\r' || source[i] == '\n') ? source[i] : ' ');
+				}
+			}
+			else
+			{
+				result.Append(source[i]);
+				i++;
+			}
+		}
+		return result.ToString();
 	}
 }
